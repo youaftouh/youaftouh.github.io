@@ -4,20 +4,20 @@ Update script for Yasser Ouaftouh's personal website.
 Fetches the latest:
   1. YouTube drone videos from @eirefly (via RSS with direct channel fallback)
   2. Chess.com blog posts from yasser-blog via Chess.com member activity API
-     (with date-based reverse sorting and fallback preservation)
+     (with newest-first sorting and preservation of previously fetched posts)
 and updates the corresponding YAML files in _data/.
 
 Run anytime with:
     python3 scripts/update_content.py
 """
 
-import sys
 import os
 import re
 import json
 import datetime
+import time
+from itertools import count
 import urllib.request
-import urllib.parse
 import xml.etree.ElementTree as ET
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -212,84 +212,71 @@ def clean_text(text):
     return text
 
 
+def fetch_chess_blogs():
+    endpoint = "https://www.chess.com/callback/member/activity/yasseruski"
+    blog_url = "https://www.chess.com/blog/"
+    # The bare URL can return a cached, expired payload with HTTP 200.
+    fresh = time.time_ns()
+    posts = {}
+    seen_pages = set()
+    for page in count(1):
+        req = urllib.request.Request(f"{endpoint}?page={page}&fresh={fresh}", headers=API_HEADERS)
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.load(resp)
+        if data.get("expired"):
+            raise RuntimeError(f"Chess.com returned expired activity on page {page}")
+        items = data["recentContents"]
+        if not items:
+            break
+        page_ids = tuple(item["id"] for item in items)
+        if page_ids in seen_pages:
+            raise RuntimeError(f"Chess.com repeated an activity page on page {page}")
+        seen_pages.add(page_ids)
+
+        for item in items:
+            if item.get("type") != "blog":
+                continue
+            path = (item.get("url") or "").removeprefix(blog_url)
+            path = path.removeprefix("/blog/")
+            if not re.fullmatch(r"yasser-blog/[\w-]+", path):
+                continue
+            url = blog_url + path
+            excerpt = clean_text(item.get("body"))
+            posts[url] = {
+                "title": clean_text(item.get("title")) or "Chess Blog Post",
+                "url": url,
+                "thumbnail": item.get("image") or "",
+                "date": item.get("localized_date") or "Chess.com Blog",
+                "excerpt": excerpt[:277] + "..." if len(excerpt) > 280 else excerpt,
+            }
+    if not posts:
+        raise RuntimeError("Chess.com returned no posts for yasser-blog")
+    return posts
+
+
+def chess_blog_date(post):
+    try:
+        return datetime.datetime.strptime(post["date"], "%b %d, %Y").date()
+    except ValueError:
+        return datetime.date.min
+
+
 def update_chess_blogs():
     print("-> Fetching Chess.com blogs from yasser-blog...")
-    username = "yasseruski"
-    posts = []
-    seen_urls = set()
+    posts = fetch_chess_blogs()
+    print(f"✓ Retrieved {len(posts)} posts from Chess.com activity.")
 
-    # 1. Primary Method: Fetch from Chess.com member activity endpoint (paginated)
-    # This officially indexes all blog posts published by the user in chronological order.
-    try:
-        for page in range(1, 10):
-            api_url = f"https://www.chess.com/callback/member/activity/{username}?page={page}"
-            req = urllib.request.Request(api_url, headers=API_HEADERS)
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                items = data.get("recentContents", [])
-                if not items:
-                    break
-                page_blogs = [it for it in items if it.get("type") == "blog"]
-                if not page_blogs and page > 1:
-                    break
-                for b in page_blogs:
-                    sub_url = b.get("url", "")
-                    if not sub_url:
-                        continue
-                    full_url = f"https://www.chess.com/blog/{sub_url}" if not sub_url.startswith("http") else sub_url
-                    if full_url not in seen_urls:
-                        seen_urls.add(full_url)
-                        raw_title = b.get("title", "") or "Chess Blog Post"
-                        raw_body = b.get("body", "") or ""
-                        raw_img = b.get("image", "") or ""
-                        date_str = b.get("localized_date", "") or "Chess.com Blog"
-                        sort_key = b.get("create_date", "") or ""
-
-                        # Clean excerpt
-                        excerpt = clean_text(raw_body)
-                        if len(excerpt) > 280:
-                            excerpt = excerpt[:277] + "..."
-
-                        posts.append({
-                            "id": b.get("id"),
-                            "title": clean_text(raw_title),
-                            "url": full_url,
-                            "thumbnail": raw_img,
-                            "date": date_str,
-                            "sort_key": sort_key,
-                            "excerpt": excerpt
-                        })
-    except Exception as e:
-        print(f"Notice: Chess.com member activity API error: {e}")
-
-    # 2. Check any existing entries in _data/chess_blogs.yml to preserve older/existing entries
-    existing_entries = {}
+    existing = {}
     if os.path.exists(CHESS_FILE):
-        try:
-            with open(CHESS_FILE, "r", encoding="utf-8") as f:
-                content = f.read()
-            blocks = content.split("- title:")
-            for b in blocks[1:]:
-                block_text = "- title:" + b
-                u_m = re.search(r'url:\s*\"([^\"]+)\"', block_text)
-                t_m = re.search(r'- title:\s*\"([^\"]+)\"', block_text)
-                img_m = re.search(r'thumbnail:\s*\"([^\"]+)\"', block_text)
-                d_m = re.search(r'date:\s*\"([^\"]+)\"', block_text)
-                e_m = re.search(r'excerpt:\s*\"([^\"]+)\"', block_text)
-                if u_m and t_m:
-                    existing_entries[u_m.group(1)] = {
-                        "title": t_m.group(1),
-                        "url": u_m.group(1),
-                        "thumbnail": img_m.group(1) if img_m else "",
-                        "date": d_m.group(1) if d_m else "Chess.com Blog",
-                        "sort_key": d_m.group(1) if d_m else "",
-                        "excerpt": e_m.group(1) if e_m else ""
-                    }
-        except Exception as e:
-            print(f"Notice: Reading existing chess file: {e}")
+        with open(CHESS_FILE, encoding="utf-8") as f:
+            for block in f.read().split("\n- title: ")[1:]:
+                fields = dict(re.findall(r'^(?:  )?(\w+): (".*")$', "title: " + block, re.M))
+                entry = {key: json.loads(value) for key, value in fields.items()}
+                existing[entry["url"]] = entry
 
-    # 3. For any post where thumbnail is missing, fetch article page og:image
-    for p in posts:
+    for url, p in posts.items():
+        if not p["thumbnail"]:
+            p["thumbnail"] = existing.get(url, {}).get("thumbnail", "")
         if not p["thumbnail"]:
             try:
                 req = urllib.request.Request(p["url"], headers=HEADERS)
@@ -301,32 +288,17 @@ def update_chess_blogs():
             except Exception as e:
                 print(f"Notice: fetching og:image for {p['url']}: {e}")
 
-    # 4. If any existing entry wasn't returned by API, keep it
-    for u, entry in existing_entries.items():
-        if u not in seen_urls:
-            seen_urls.add(u)
-            posts.append(entry)
+    posts = sorted((existing | posts).values(), key=chess_blog_date, reverse=True)
+    yaml_lines = ["# Chess.com blogs by Yasser (yasser-blog / yasseruski)"]
+    for post in posts:
+        for key in ("title", "url", "thumbnail", "date", "excerpt"):
+            prefix = "- " if key == "title" else "  "
+            yaml_lines.append(f"{prefix}{key}: {json.dumps(post[key], ensure_ascii=False)}")
+        yaml_lines.append("")
 
-    if posts:
-        # Sort in reverse chronological order (newest first)
-        posts.sort(key=lambda p: p.get("sort_key", ""), reverse=True)
-
-        yaml_lines = ["# Chess.com blogs by Yasser (yasser-blog / yasseruski)"]
-        for p in posts:
-            clean_title = p["title"].replace('"', '\\"')
-            clean_excerpt = p["excerpt"].replace('"', '\\"')
-            yaml_lines.append(f'- title: "{clean_title}"')
-            yaml_lines.append(f'  url: "{p["url"]}"')
-            yaml_lines.append(f'  thumbnail: "{p["thumbnail"]}"')
-            yaml_lines.append(f'  date: "{p["date"]}"')
-            yaml_lines.append(f'  excerpt: "{clean_excerpt}"')
-            yaml_lines.append("")
-
-        with open(CHESS_FILE, "w", encoding="utf-8") as f:
-            f.write("\n".join(yaml_lines).strip() + "\n")
-        print(f"✓ Updated {CHESS_FILE} with {len(posts)} posts (newest first).")
-    else:
-        print(f"Kept existing {CHESS_FILE} (no posts retrieved).")
+    with open(CHESS_FILE, "w", encoding="utf-8") as f:
+        f.write("\n".join(yaml_lines).rstrip() + "\n")
+    print(f"✓ Updated {CHESS_FILE} with {len(posts)} posts (newest first).")
 
 
 if __name__ == "__main__":

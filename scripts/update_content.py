@@ -11,6 +11,7 @@ Run anytime with:
     python3 scripts/update_content.py
 """
 
+import argparse
 import os
 import re
 import json
@@ -212,20 +213,47 @@ def clean_text(text):
     return text
 
 
-def fetch_chess_blogs():
+def fetch_activity_page(page):
     endpoint = "https://www.chess.com/callback/member/activity/yasseruski"
-    blog_url = "https://www.chess.com/blog/"
-    # The bare URL can return a cached, expired payload with HTTP 200.
     fresh = time.time_ns()
+    cached_items = []
+    last_error = None
+    for attempt in range(3):
+        if attempt:
+            time.sleep(2 ** (attempt - 1))
+        # Try fresh cache entries before falling back to the regular profile URL.
+        query = f"page={page}"
+        if attempt < 2:
+            query += f"&fresh={fresh}-{attempt}"
+        req = urllib.request.Request(f"{endpoint}?{query}", headers=API_HEADERS)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.load(resp)
+            items = data.get("recentContents")
+            if not isinstance(items, list):
+                raise ValueError("invalid recentContents")
+            if not data.get("expired") and (items or page > 1):
+                return items
+            if items and not cached_items:
+                cached_items = items
+            last_error = "expired activity" if data.get("expired") else "empty first page"
+        except (OSError, ValueError, AttributeError) as error:
+            last_error = str(error)
+
+    # Chess.com's profile also displays populated expired activity responses.
+    # An empty expired response cannot establish the end of pagination.
+    if cached_items:
+        print(f"::warning::Using cached Chess.com activity on page {page}")
+        return cached_items
+    raise RuntimeError(f"Unable to refresh Chess.com activity on page {page}: {last_error}")
+
+
+def fetch_chess_blogs():
+    blog_url = "https://www.chess.com/blog/"
     posts = {}
     seen_pages = set()
     for page in count(1):
-        req = urllib.request.Request(f"{endpoint}?page={page}&fresh={fresh}", headers=API_HEADERS)
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.load(resp)
-        if data.get("expired"):
-            raise RuntimeError(f"Chess.com returned expired activity on page {page}")
-        items = data["recentContents"]
+        items = fetch_activity_page(page)
         if not items:
             break
         page_ids = tuple(item["id"] for item in items)
@@ -302,6 +330,11 @@ def update_chess_blogs():
 
 
 if __name__ == "__main__":
-    update_drone_videos()
-    update_chess_blogs()
+    parser = argparse.ArgumentParser(description="Refresh the website's content data.")
+    parser.add_argument("source", nargs="?", choices=("drone", "chess", "all"), default="all")
+    source = parser.parse_args().source
+    if source in ("drone", "all"):
+        update_drone_videos()
+    if source in ("chess", "all"):
+        update_chess_blogs()
     print("Done!")

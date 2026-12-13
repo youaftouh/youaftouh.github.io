@@ -9,6 +9,10 @@ from urllib.parse import parse_qs, urlsplit
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "update_content.py"
+NEW_POST = {
+    "id": 3, "type": "blog", "url": "yasser-blog/newest", "title": "Newest",
+    "localized_date": "Dec 5, 2026", "image": "https://example.com/new.png",
+}
 
 
 def activity_response(*items, expired=False):
@@ -35,16 +39,12 @@ class ChessContentTest(unittest.TestCase):
         self.data_path.write_text(self.original, encoding="utf-8")
 
     def test_reads_past_non_blog_activity_and_merges_in_date_order(self):
-        newest = {
-            "id": 3, "type": "blog", "url": "yasser-blog/newest", "title": "Newest",
-            "localized_date": "Dec 5, 2026", "image": "https://example.com/new.png",
-        }
         older = {
             "id": 1, "type": "blog", "url": "/blog/yasser-blog/older", "title": "Older",
             "localized_date": "Oct 2, 2026", "image": "https://example.com/older.png",
         }
         with patch("urllib.request.urlopen", side_effect=[
-            activity_response(newest),
+            activity_response(NEW_POST),
             activity_response({"id": 2, "type": "forum_topic"}),
             activity_response(older),
             activity_response(),
@@ -58,9 +58,36 @@ class ChessContentTest(unittest.TestCase):
                   if line.startswith("- title: ")]
         self.assertEqual(titles, ['- title: "Newest"', '- title: "A \\"quoted\\" title"', '- title: "Older"'])
 
-    def test_expired_response_keeps_existing_data_and_reports_failure(self):
-        with patch("urllib.request.urlopen", return_value=activity_response(expired=True)):
-            with self.assertRaisesRegex(RuntimeError, "expired activity on page 1"):
+    def test_retries_expired_empty_response_and_imports_fresh_data(self):
+        with patch("time.sleep"), patch("urllib.request.urlopen", side_effect=[
+            activity_response(expired=True),
+            activity_response(NEW_POST),
+            activity_response(),
+        ]) as open_url:
+            self.update_blogs()
+        requests = [call.args[0].full_url for call in open_url.call_args_list]
+        self.assertNotEqual(requests[0], requests[1])
+        self.assertIn('title: "Newest"', self.data_path.read_text(encoding="utf-8"))
+
+    def test_uses_populated_cached_response_when_refresh_fails(self):
+        with patch("time.sleep"), patch("urllib.request.urlopen", side_effect=[
+            activity_response(NEW_POST, expired=True),
+            activity_response(expired=True),
+            activity_response(expired=True),
+            activity_response(),
+        ]), patch("builtins.print") as log:
+            self.update_blogs()
+        log.assert_any_call("::warning::Using cached Chess.com activity on page 1")
+        self.assertIn('title: "Newest"', self.data_path.read_text(encoding="utf-8"))
+
+    def test_expired_empty_responses_keep_existing_data_and_report_failure(self):
+        with patch("time.sleep"), patch("urllib.request.urlopen", side_effect=[
+            activity_response(NEW_POST),
+            activity_response(expired=True),
+            activity_response(expired=True),
+            activity_response(expired=True),
+        ]):
+            with self.assertRaisesRegex(RuntimeError, "page 2: expired activity"):
                 self.update_blogs()
 
         self.assertEqual(self.data_path.read_text(encoding="utf-8"), self.original)

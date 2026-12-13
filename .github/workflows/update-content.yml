@@ -24,15 +24,29 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Run content updater script
-        run: |
-          python3 scripts/update_content.py
+      - name: Update drone videos
+        id: drone
+        run: python3 scripts/update_content.py drone
+
+      - name: Update chess blogs
+        id: chess
+        if: ${{ !cancelled() && (steps.drone.outcome == 'success' || steps.drone.outcome == 'failure') }}
+        run: python3 scripts/update_content.py chess
 
       - name: Commit and push changes
+        if: ${{ !cancelled() && (steps.drone.outcome == 'success' || steps.chess.outcome == 'success') }}
+        env:
+          DRONE_SUCCEEDED: ${{ steps.drone.outcome == 'success' }}
+          CHESS_SUCCEEDED: ${{ steps.chess.outcome == 'success' }}
         run: |
           git config --local user.name "Yasser Ouaftouh"
           git config --local user.email "yasser.ouaftouh@gmail.com"
-          git add _data/drone_videos.yml _data/chess_blogs.yml
+          if [ "$DRONE_SUCCEEDED" = "true" ]; then
+            git add _data/drone_videos.yml
+          fi
+          if [ "$CHESS_SUCCEEDED" = "true" ]; then
+            git add _data/chess_blogs.yml
+          fi
           if git diff --staged --quiet; then
             echo "No content changes detected. Everything is up to date."
           else

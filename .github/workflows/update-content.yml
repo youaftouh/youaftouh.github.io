@@ -15,12 +15,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: gh-pages
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.11'
 
@@ -31,7 +31,12 @@ jobs:
       - name: Update chess blogs
         id: chess
         if: ${{ !cancelled() && (steps.drone.outcome == 'success' || steps.drone.outcome == 'failure') }}
-        run: python3 scripts/update_content.py chess
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            python3 scripts/update_content.py chess --keep-saved-chess-on-403
+          else
+            python3 scripts/update_content.py chess
+          fi
 
       - name: Commit and push changes
         if: ${{ !cancelled() && (steps.drone.outcome == 'success' || steps.chess.outcome == 'success') }}

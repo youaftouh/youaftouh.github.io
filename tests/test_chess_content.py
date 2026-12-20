@@ -4,7 +4,8 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
 
@@ -91,3 +92,40 @@ class ChessContentTest(unittest.TestCase):
                 self.update_blogs()
 
         self.assertEqual(self.data_path.read_text(encoding="utf-8"), self.original)
+
+    def test_scheduled_403_preserves_saved_posts_even_after_a_successful_page(self):
+        forbidden = HTTPError(None, 403, "Forbidden", None, None)
+        original_bytes = self.data_path.read_bytes()
+        responses = [activity_response(NEW_POST)] + [forbidden] * 6
+        with patch("time.sleep") as sleep, patch(
+            "urllib.request.urlopen", side_effect=responses
+        ) as open_url, patch("builtins.print") as log:
+            self.update_blogs(keep_saved_chess_on_403=True)
+
+        self.assertEqual(open_url.call_count, 7)
+        self.assertEqual(sleep.call_args_list, [call(60)] * 5)
+        log.assert_any_call(
+            "::warning::Unable to refresh Chess.com activity on page 2: "
+            "HTTP Error 403: Forbidden. Keeping the saved chess posts."
+        )
+        self.assertEqual(self.data_path.read_bytes(), original_bytes)
+
+    def test_403_remains_an_error_in_manual_runs_or_without_saved_posts(self):
+        forbidden = HTTPError(None, 403, "Forbidden", None, None)
+        with patch("time.sleep"), patch("urllib.request.urlopen", side_effect=forbidden):
+            with self.assertRaisesRegex(RuntimeError, "page 1: HTTP Error 403"):
+                self.update_blogs()
+            self.assertEqual(self.data_path.read_text(encoding="utf-8"), self.original)
+            self.data_path.unlink()
+            with self.assertRaisesRegex(RuntimeError, "page 1: HTTP Error 403"):
+                self.update_blogs(keep_saved_chess_on_403=True)
+            self.assertFalse(self.data_path.exists())
+
+    def test_imports_when_the_last_403_retry_succeeds(self):
+        forbidden = HTTPError(None, 403, "Forbidden", None, None)
+        responses = [forbidden] * 5 + [activity_response(NEW_POST), activity_response()]
+        with patch("time.sleep") as sleep, patch("urllib.request.urlopen", side_effect=responses):
+            self.update_blogs()
+
+        self.assertEqual(sleep.call_args_list, [call(60)] * 5)
+        self.assertIn('title: "Newest"', self.data_path.read_text(encoding="utf-8"))

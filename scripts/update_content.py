@@ -19,6 +19,7 @@ import datetime
 import time
 from itertools import count
 import urllib.request
+from urllib.error import HTTPError
 import xml.etree.ElementTree as ET
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -213,14 +214,20 @@ def clean_text(text):
     return text
 
 
+class ChessActivityForbidden(RuntimeError):
+    pass
+
+
 def fetch_activity_page(page):
     endpoint = "https://www.chess.com/callback/member/activity/yasseruski"
     fresh = time.time_ns()
     cached_items = []
     last_error = None
-    for attempt in range(3):
-        if attempt:
-            time.sleep(2 ** (attempt - 1))
+    attempt = 0
+    forbidden_retries = 0
+    max_forbidden_retries = 5
+    forbidden_retry_interval = 60
+    while attempt < 3:
         # Try fresh cache entries before falling back to the regular profile URL.
         query = f"page={page}"
         if attempt < 2:
@@ -237,8 +244,28 @@ def fetch_activity_page(page):
             if items and not cached_items:
                 cached_items = items
             last_error = "expired activity" if data.get("expired") else "empty first page"
+        except HTTPError as error:
+            if error.code == 403:
+                if forbidden_retries == max_forbidden_retries:
+                    raise ChessActivityForbidden(
+                        f"Unable to refresh Chess.com activity on page {page}: {error}"
+                    ) from error
+                forbidden_retries += 1
+                error.close()
+                print(
+                    f"Chess.com returned HTTP 403 on page {page}. "
+                    f"Retrying in {forbidden_retry_interval}s "
+                    f"({forbidden_retries}/{max_forbidden_retries}).",
+                    flush=True,
+                )
+                time.sleep(forbidden_retry_interval)
+                continue
+            last_error = str(error)
         except (OSError, ValueError, AttributeError) as error:
             last_error = str(error)
+        attempt += 1
+        if attempt < 3:
+            time.sleep(2 ** (attempt - 1))
 
     # Chess.com's profile also displays populated expired activity responses.
     # An empty expired response cannot establish the end of pagination.
@@ -289,10 +316,8 @@ def chess_blog_date(post):
         return datetime.date.min
 
 
-def update_chess_blogs():
+def update_chess_blogs(*, keep_saved_chess_on_403=False):
     print("-> Fetching Chess.com blogs from yasser-blog...")
-    posts = fetch_chess_blogs()
-    print(f"✓ Retrieved {len(posts)} posts from Chess.com activity.")
 
     existing = {}
     if os.path.exists(CHESS_FILE):
@@ -301,6 +326,15 @@ def update_chess_blogs():
                 fields = dict(re.findall(r'^(?:  )?(\w+): (".*")$', "title: " + block, re.M))
                 entry = {key: json.loads(value) for key, value in fields.items()}
                 existing[entry["url"]] = entry
+
+    try:
+        posts = fetch_chess_blogs()
+    except ChessActivityForbidden as error:
+        if not keep_saved_chess_on_403 or not existing:
+            raise
+        print(f"::warning::{error}. Keeping the saved chess posts.")
+        return
+    print(f"✓ Retrieved {len(posts)} posts from Chess.com activity.")
 
     for url, p in posts.items():
         if not p["thumbnail"]:
@@ -332,9 +366,11 @@ def update_chess_blogs():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Refresh the website's content data.")
     parser.add_argument("source", nargs="?", choices=("drone", "chess", "all"), default="all")
-    source = parser.parse_args().source
-    if source in ("drone", "all"):
+    parser.add_argument("--keep-saved-chess-on-403", action="store_true",
+                        help="Keep saved chess posts and warn if Chess.com denies access.")
+    args = parser.parse_args()
+    if args.source in ("drone", "all"):
         update_drone_videos()
-    if source in ("chess", "all"):
-        update_chess_blogs()
+    if args.source in ("chess", "all"):
+        update_chess_blogs(keep_saved_chess_on_403=args.keep_saved_chess_on_403)
     print("Done!")

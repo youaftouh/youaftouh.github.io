@@ -32,11 +32,6 @@ HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9"
 }
-API_HEADERS = {
-    "User-Agent": USER_AGENT,
-    "Accept": "application/json, text/javascript, */*; q=0.01",
-    "X-Requested-With": "XMLHttpRequest"
-}
 
 KNOWN_DRONE_LOCATIONS = {
     "iMlPiBvgdKE": "Co. Wexford, Ireland",
@@ -219,7 +214,7 @@ class ChessActivityForbidden(RuntimeError):
 
 def fetch_recent_activity():
     endpoint = "https://www.chess.com/callback/member/activity/yasseruski"
-    req = urllib.request.Request(endpoint, headers=API_HEADERS)
+    req = urllib.request.Request(endpoint, headers=HEADERS)
     cached_items = []
     last_error = None
     attempt = 0
@@ -241,8 +236,11 @@ def fetch_recent_activity():
         except HTTPError as error:
             if error.code == 403:
                 if forbidden_retries == max_forbidden_retries:
+                    detail = str(error)
+                    if error.headers and error.headers.get("cf-mitigated") == "challenge":
+                        detail += " (Cloudflare challenge)"
                     raise ChessActivityForbidden(
-                        f"Unable to refresh Chess.com activity: {error}"
+                        f"Unable to refresh Chess.com activity: {detail}"
                     ) from error
                 forbidden_retries += 1
                 error.close()

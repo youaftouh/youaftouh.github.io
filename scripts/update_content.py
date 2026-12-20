@@ -17,7 +17,6 @@ import re
 import json
 import datetime
 import time
-from itertools import count
 import urllib.request
 from urllib.error import HTTPError
 import xml.etree.ElementTree as ET
@@ -218,9 +217,9 @@ class ChessActivityForbidden(RuntimeError):
     pass
 
 
-def fetch_activity_page(page):
+def fetch_recent_activity():
     endpoint = "https://www.chess.com/callback/member/activity/yasseruski"
-    fresh = time.time_ns()
+    req = urllib.request.Request(endpoint, headers=API_HEADERS)
     cached_items = []
     last_error = None
     attempt = 0
@@ -228,32 +227,27 @@ def fetch_activity_page(page):
     max_forbidden_retries = 5
     forbidden_retry_interval = 60
     while attempt < 3:
-        # Try fresh cache entries before falling back to the regular profile URL.
-        query = f"page={page}"
-        if attempt < 2:
-            query += f"&fresh={fresh}-{attempt}"
-        req = urllib.request.Request(f"{endpoint}?{query}", headers=API_HEADERS)
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
                 data = json.load(resp)
             items = data.get("recentContents")
-            if not isinstance(items, list):
-                raise ValueError("invalid recentContents")
-            if not data.get("expired") and (items or page > 1):
+            if not data.get("expired"):
+                if not isinstance(items, list):
+                    raise ValueError("invalid recentContents")
                 return items
-            if items and not cached_items:
+            if isinstance(items, list) and items and not cached_items:
                 cached_items = items
-            last_error = "expired activity" if data.get("expired") else "empty first page"
+            last_error = "expired activity"
         except HTTPError as error:
             if error.code == 403:
                 if forbidden_retries == max_forbidden_retries:
                     raise ChessActivityForbidden(
-                        f"Unable to refresh Chess.com activity on page {page}: {error}"
+                        f"Unable to refresh Chess.com activity: {error}"
                     ) from error
                 forbidden_retries += 1
                 error.close()
                 print(
-                    f"Chess.com returned HTTP 403 on page {page}. "
+                    "Chess.com returned HTTP 403. "
                     f"Retrying in {forbidden_retry_interval}s "
                     f"({forbidden_retries}/{max_forbidden_retries}).",
                     flush=True,
@@ -268,44 +262,31 @@ def fetch_activity_page(page):
             time.sleep(2 ** (attempt - 1))
 
     # Chess.com's profile also displays populated expired activity responses.
-    # An empty expired response cannot establish the end of pagination.
     if cached_items:
-        print(f"::warning::Using cached Chess.com activity on page {page}")
+        print("::warning::Using cached Chess.com activity")
         return cached_items
-    raise RuntimeError(f"Unable to refresh Chess.com activity on page {page}: {last_error}")
+    raise RuntimeError(f"Unable to refresh Chess.com activity: {last_error}")
 
 
 def fetch_chess_blogs():
     blog_url = "https://www.chess.com/blog/"
     posts = {}
-    seen_pages = set()
-    for page in count(1):
-        items = fetch_activity_page(page)
-        if not items:
-            break
-        page_ids = tuple(item["id"] for item in items)
-        if page_ids in seen_pages:
-            raise RuntimeError(f"Chess.com repeated an activity page on page {page}")
-        seen_pages.add(page_ids)
-
-        for item in items:
-            if item.get("type") != "blog":
-                continue
-            path = (item.get("url") or "").removeprefix(blog_url)
-            path = path.removeprefix("/blog/")
-            if not re.fullmatch(r"yasser-blog/[\w-]+", path):
-                continue
-            url = blog_url + path
-            excerpt = clean_text(item.get("body"))
-            posts[url] = {
-                "title": clean_text(item.get("title")) or "Chess Blog Post",
-                "url": url,
-                "thumbnail": item.get("image") or "",
-                "date": item.get("localized_date") or "Chess.com Blog",
-                "excerpt": excerpt[:277] + "..." if len(excerpt) > 280 else excerpt,
-            }
-    if not posts:
-        raise RuntimeError("Chess.com returned no posts for yasser-blog")
+    for item in fetch_recent_activity():
+        if item.get("type") != "blog":
+            continue
+        path = (item.get("url") or "").removeprefix(blog_url)
+        path = path.removeprefix("/blog/")
+        if not re.fullmatch(r"yasser-blog/[\w-]+", path):
+            continue
+        url = blog_url + path
+        excerpt = clean_text(item.get("body"))
+        posts[url] = {
+            "title": clean_text(item.get("title")) or "Chess Blog Post",
+            "url": url,
+            "thumbnail": item.get("image") or "",
+            "date": item.get("localized_date") or "Chess.com Blog",
+            "excerpt": excerpt[:277] + "..." if len(excerpt) > 280 else excerpt,
+        }
     return posts
 
 
@@ -334,11 +315,13 @@ def update_chess_blogs(*, keep_saved_chess_on_403=False):
             raise
         print(f"::warning::{error}. Keeping the saved chess posts.")
         return
-    print(f"✓ Retrieved {len(posts)} posts from Chess.com activity.")
+    posts = {url: post for url, post in posts.items() if url not in existing}
+    if not posts:
+        print("No new Chess.com posts found.")
+        return
+    print(f"✓ Retrieved {len(posts)} new posts from Chess.com activity.")
 
-    for url, p in posts.items():
-        if not p["thumbnail"]:
-            p["thumbnail"] = existing.get(url, {}).get("thumbnail", "")
+    for p in posts.values():
         if not p["thumbnail"]:
             try:
                 req = urllib.request.Request(p["url"], headers=HEADERS)

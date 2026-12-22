@@ -2,7 +2,7 @@
 layout: default
 ---
 
-<div class="post-content">
+<div class="page-content">
   <h1>
     {{ page.title }}
   </h1>
@@ -12,14 +12,16 @@ layout: default
   {% if page.youtube_id %}
     {% assign thumbnail = page.image | prepend: '/assets/img/' | relative_url %}
     {% assign youtube_url = page.youtube_id | prepend: 'https://www.youtube.com/watch?v=' %}
-    {% include video-player.html id=page.youtube_id title=page.title thumbnail=thumbnail youtube_url=youtube_url %}
+    <div class="post-video">
+      {% include video-player.html id=page.youtube_id title=page.title thumbnail=thumbnail youtube_url=youtube_url %}
+    </div>
     {% include video-script.html %}
   {% elsif page.image %}
     <div class="featured-image">
       <img src="{{ site.github.url }}/assets/img/{{ page.image }}">
     </div>
   {% endif %}
-  <article>
+  <article class="post-body">
     {{ content }}
   </article>
   {% if site.hide_post_share != true %}

@@ -1,6 +1,11 @@
-.post-content img {
+.post-body img {
   max-width: 100%;
   height: auto;
+}
+.post-video {
+  margin: 5px 0 25px;
+  border-radius: 10px;
+  overflow: hidden;
 }
 .post-date {
   display: block;
@@ -9,6 +14,7 @@
   font-size:0.8rem;
 }
 .featured-image img {
+  max-width: 100%;
   margin: 5px auto 25px;
   width: 100%;
 }

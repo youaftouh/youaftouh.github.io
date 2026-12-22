@@ -119,10 +119,12 @@
   }
 }
 
-// Inline video on the homepage and project posts.
-.home-video-player { aspect-ratio: 16 / 9; background: #142b31; }
-.home-video-preview { display: block; width: 100%; height: 100%; position: relative; }
-.home-video-preview img { width: 100%; height: 100%; max-width: none; object-fit: cover; margin: 0; }
-.home-play { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 12px; background: rgba(0,0,0,.2); color: white; font-weight: 700; text-shadow: 0 1px 5px #000; }
-.home-play i { display: grid; place-items: center; width: 44px; height: 44px; border: 2px solid white; border-radius: 50%; background: rgba(0,0,0,.3); }
-.home-video-player iframe { width: 100%; height: 100%; border: 0; display: block; }
+.home-dashboard,
+.post-video {
+  .home-video-player { aspect-ratio: 16 / 9; background: #142b31; }
+  .home-video-preview { display: block; width: 100%; height: 100%; position: relative; }
+  .home-video-preview img { width: 100%; height: 100%; max-width: none; object-fit: cover; margin: 0; }
+  .home-play { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 12px; background: rgba(0,0,0,.2); color: white; font-weight: 700; text-shadow: 0 1px 5px #000; }
+  .home-play i { display: grid; place-items: center; width: 44px; height: 44px; border: 2px solid white; border-radius: 50%; background: rgba(0,0,0,.3); }
+  .home-video-player iframe { width: 100%; height: 100%; border: 0; display: block; }
+}

@@ -1,6 +1,7 @@
 ---
 layout: post
 title: "Learning Resources"
+published: false
 author: "Paul Le"
 categories: resources
 tags: [documentation,sample]

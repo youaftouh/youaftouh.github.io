@@ -9,7 +9,12 @@ layout: default
   {% if site.hide_post_date != true %}
     {% include post-date.html %}
   {% endif %}
-  {% if page.image %}
+  {% if page.youtube_id %}
+    {% assign thumbnail = page.image | prepend: '/assets/img/' | relative_url %}
+    {% assign youtube_url = page.youtube_id | prepend: 'https://www.youtube.com/watch?v=' %}
+    {% include video-player.html id=page.youtube_id title=page.title thumbnail=thumbnail youtube_url=youtube_url %}
+    {% include video-script.html %}
+  {% elsif page.image %}
     <div class="featured-image">
       <img src="{{ site.github.url }}/assets/img/{{ page.image }}">
     </div>

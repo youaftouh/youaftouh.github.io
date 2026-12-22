@@ -1,0 +1,6 @@
+<div class="home-video-player">
+  <a class="home-video-preview" href="{{ include.youtube_url | escape }}" data-video-id="{{ include.id | escape }}" data-video-title="{{ include.title | escape }}" aria-label="Play {{ include.title | escape }}">
+    <img src="{{ include.thumbnail | escape }}" alt="{{ include.title | escape }}" loading="lazy" />
+    <span class="home-play"><i class="fa fa-play" aria-hidden="true"></i><span>Watch</span></span>
+  </a>
+</div>

@@ -1,0 +1,17 @@
+<script>
+(function () {
+  document.querySelectorAll('.home-video-preview').forEach(function (preview) {
+    preview.addEventListener('click', function (event) {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      var frame = document.createElement('iframe');
+      frame.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(preview.dataset.videoId) + '?autoplay=1&rel=0';
+      frame.title = preview.dataset.videoTitle;
+      frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+      frame.allowFullscreen = true;
+      preview.closest('.home-video-player').replaceChildren(frame);
+      frame.focus();
+    });
+  });
+})();
+</script>

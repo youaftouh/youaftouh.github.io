@@ -4,6 +4,7 @@ title: "Sprint Onboarding Agent"
 categories: resources
 tags: [forge, rovo, jira, confluence]
 image: sprint-onboarding-agent.jpg
+youtube_id: GWYE00a0UX0
 ---
 
 I built Sprint Onboarding Agent for **Codegeist 2026** to help engineers joining a team mid-sprint or returning from leave. Ask the agent what's happening and it brings together the current Jira sprint and relevant Confluence pages in one conversation.
